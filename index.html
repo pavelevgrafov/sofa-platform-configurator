@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Платформа-диван: параметрический проект</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.4 system-ui,Arial,sans-serif;background:#f4f1ec;color:#222;display:flex;height:100vh}
+#side{width:300px;padding:14px;overflow:auto;background:#fff;border-right:1px solid #ddd}
+#main{flex:1;display:flex;flex-direction:column;min-width:0}
+h1{font-size:16px;margin:0 0 10px}h3{font-size:13px;margin:14px 0 6px;text-transform:uppercase;color:#888}
+label{display:block;margin:8px 0 2px}label span{float:right;font-weight:600}
+input[type=range],select{width:100%}.chk{display:flex;gap:6px;align-items:center;margin:3px 0}
+#tabs{display:flex;gap:2px;background:#ddd6cb;padding:6px 6px 0}
+#tabs button{border:0;padding:8px 14px;background:#ebe5db;cursor:pointer;border-radius:6px 6px 0 0;font-size:13px}
+#tabs button.on{background:#fff;font-weight:600}
+#view{flex:1;overflow:auto;background:#fff;position:relative}
+canvas{width:100%;height:100%;display:block;cursor:grab}svg{max-width:100%;height:auto;background:#fff}
+table{border-collapse:collapse;margin:8px;font-size:13px}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}th{background:#f0ece5}
+.ok{color:#1a7f37}.bad{color:#c62828;font-weight:600}.box{margin:8px;padding:8px 12px;background:#faf7f2;border-left:3px solid #b08d57}
+button.a{margin:4px 2px;padding:6px 10px;cursor:pointer}
+@media(max-width:800px){body{flex-direction:column-reverse;height:auto;min-height:100vh}#side{width:100%;border:0;border-top:1px solid #ddd}#main{height:88vh;flex:none}#tabs{overflow-x:auto;white-space:nowrap}#tabs button{flex:none}canvas{touch-action:none}}
+@media print{#side,#tabs{display:none}}
+</style></head><body>
+<div id="side">
+<h1>Платформа-диван (фанера + ППУ)</h1>
+<label>Ширина W, мм <span id="vW"></span></label><input id="W" type="range" min="1000" max="2000" step="50" value="1400">
+<label>Длина L, мм <span id="vL"></span></label><input id="L" type="range" min="1800" max="2200" step="50" value="2000">
+<h3>Основание</h3>
+<label>Опоры</label><select id="legType"><option value="legs">Прямые ножки</option><option value="wheels">Колёса (мебельные ролики)</option></select>
+<label>Просвет под диваном, мм <span id="vH"></span></label><input id="hl" type="range" min="80" max="200" step="5" value="130">
+<label>Высота робота-пылесоса, мм <span id="vR"></span></label><input id="rh" type="range" min="70" max="120" step="1" value="95">
+<label>Высота бортика над декой, мм <span id="vRim"></span></label><input id="rim" type="range" min="0" max="250" step="10" value="120">
+<label>Лист фанеры</label><select id="sheet"><option value="2500x1250">2500×1250</option><option value="2440x1220">2440×1220</option></select>
+<label>Число матрасов</label><select id="matSel"><option value="0">Авто</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+<label>Толщина фанеры</label><select id="t"><option>18</option><option>21</option></select>
+<h3>Слои</h3>
+<div class="chk"><input type="checkbox" id="sLegs" checked>Опоры</div>
+<div class="chk"><input type="checkbox" id="sFrame" checked>Каркас</div>
+<div class="chk"><input type="checkbox" id="sDeck" checked>Дека</div>
+<div class="chk"><input type="checkbox" id="sRim" checked>Бортик</div>
+<div class="chk"><input type="checkbox" id="sMat" checked>Матрас</div>
+<div class="chk"><input type="checkbox" id="sCush" checked>Подушки спинки</div>
+<label>Разнесение деталей <span></span></label><input id="expl" type="range" min="0" max="100" value="0">
+<h3>Проверки</h3><div id="checks"></div>
+<button class="a" onclick="csv()">Скачать раскрой CSV</button><button class="a" onclick="window.print()">Печать</button>
+</div>
+<div id="main"><div id="tabs"></div><div id="view"><canvas id="cv"></canvas><div id="doc" style="display:none"></div></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const TABS=[['3d','3D модель'],['plan','План'],['front','Фасад'],['sec','Разрез'],['cut','Раскрой фанеры'],['foam','ППУ'],['spec','Спецификация и сборка']];
+let tab='3d',az=-0.6,el=0.5,zoom=1;
+function P(){const W=+$('W').value,L=+$('L').value,t=+$('t').value,hl=+$('hl').value,hf=100,rim=+$('rim').value,wheels=$('legType').value==='wheels';
+ const nx=Math.ceil(W/1200),center=nx>=2||W>1300;
+ const nRib=Math.max(1,Math.ceil((L-2*t)/450)-1);
+ const legs=[[-1,-1],[1,-1],[-1,1],[1,1]];if(W>1400){legs.push([0,-1],[0,1]);}
+ const mt=120,matN=(+$('matSel').value)||(W>1400?2:1),intW=W-2*t-6;
+ const cushN=Math.ceil(intW/750);
+ return{W,L,t,hl,hf,rim,wheels,nx,center,nRib,legs,mt,matN,intW,cushN,robot:+$('rh').value,deckTop:hl+hf+t};}
+function parts(p){const {W,L,t,hf,hl,rim,nx,center,nRib,legs,wheels}=p,A=[];
+ const add=(n,l,w,q,th,g)=>A.push({n,l:Math.round(l),w:Math.round(w),q,th:th||t,g});
+ add('Царга передняя',W,hf,1,t,'Каркас');add('Царга задняя',W,hf,1,t,'Каркас');add('Царга боковая',L-2*t,hf,2,t,'Каркас');
+ if(center){add('Продольная балка (2 слоя склеить)',L-2*t,hf,2,t,'Каркас');}
+ const span=center?(W-2*t-2*t)/2:(W-2*t);
+ add('Поперечное ребро',span,hf,nRib*(center?2:1),t,'Каркас');
+ const pw=W/nx;add('Панель деки',pw,L,nx,t,'Дека');
+ if(rim>0){add('Бортик задний',W,rim,1,t,'Бортик');add('Бортик боковой',L-t,rim,2,t,'Бортик');}
+ if(!wheels)add('Ножка (2 слоя склеить, 100 мм шир.)',hl,100,legs.length*2,t,'Опоры');
+ else add('Площадка под колесо 100×100 (2 слоя)',100,100,legs.length*2,t,'Опоры');
+ return A.filter(a=>a.l>0&&a.w>0);}
+function nest(A,sheet,tr0,k0){const[ SL,SW]=sheet.split('x').map(Number),tr=(tr0===undefined?10:tr0),UL=SL-2*tr,UW=SW-2*tr,k=(k0===undefined?4:k0);
+ let items=[];A.forEach(a=>{for(let i=0;i<a.q;i++){let l=Math.max(a.l,a.w),w=Math.min(a.l,a.w);items.push({n:a.n,l,w,a:a});}});
+ items.sort((a,b)=>b.w-a.w||b.l-a.l);const S=[],err=[];
+ for(const it of items){if(it.l>UL||it.w>UW){err.push(it);continue;}
+  let done=false;for(const s of S){for(const sh of s.sh){if(sh.h>=it.w&&sh.x+it.l<=UL){it.x=sh.x;it.y=sh.y;sh.x+=it.l+k;s.p.push(it);done=true;break;}}
+   if(done)break;if(s.used+it.w<=UW){const sh={y:s.used,h:it.w,x:0};s.sh.push(sh);s.used+=it.w+k;it.x=0;it.y=sh.y;sh.x=it.l+k;s.p.push(it);done=true;break;}}
+  if(!done){const s={sh:[{y:0,h:it.w,x:it.l+k}],used:it.w+k,p:[it]};it.x=0;it.y=0;S.push(s);}}
+ const area=items.reduce((s,i)=>s+i.l*i.w,0);return{S,err,UL,UW,SL,SW,tr,area,waste:1-area/(S.length*SL*SW||1)};}
+function foam(p){const {W,L,t,mt,matN,cushN,intW}=p,F=[];const mw=(intW-(matN-1)*3)/matN,ml=L-t-6;
+ F.push({n:'Матрас: основа',d:'HR 40 кг/м³ (жёсткий, напр. HR 4065)',w:mw,l:ml,h:80,q:matN});
+ F.push({n:'Матрас: комфорт-слой',d:'ST 2536 (25 кг/м³, мягкий)',w:mw,l:ml,h:40,q:matN});
+ const cw=intW/cushN;
+ F.push({n:'Подушка спинки: ядро',d:'HR 30 кг/м³ (ST 3030)',w:cw-6,l:420,h:100,q:cushN});
+ F.push({n:'Подушка спинки: мягкий слой',d:'ST 2536 либо холлофайбер',w:cw-6,l:420,h:50,q:cushN});
+ F.forEach(f=>{f.vol=f.w*f.l*f.h*f.q/1e9;});return F;}
+function boxes(p){const {W,L,t,hl,hf,rim,center,nRib,legs,wheels,nx,mt,matN,intW,cushN}=p,B=[],e=+$('expl').value/100;
+ const dk=p.deckTop;const bx=(g,cx,y0,cz,sx,sy,sz,c,ex)=>B.push({g,cx,cy:y0+sy/2+(ex||0)*e*400,cz,sx,sy,sz,c});
+ if($('sLegs').checked)legs.forEach(([lx,lz])=>{let x=lx*(W/2-90),z=lz*(L/2-70);
+  if(wheels){bx('l',x,hl-36-0,z,100,36,100,'#a88a5a',-.4);bx('l',x,0,z,50,hl-36,50,'#333',-.8);}
+  else bx('l',x,0,z,100,hl,36,'#c8a56e',-.5);});
+ if($('sFrame').checked){const y=hl,c='#d9b880';
+  bx('f',0,y,L/2-t/2,W,hf,t,c,0);bx('f',0,y,-L/2+t/2,W,hf,t,c,0);
+  bx('f',W/2-t/2,y,0,t,hf,L-2*t,c,0);bx('f',-W/2+t/2,y,0,t,hf,L-2*t,c,0);
+  if(center)bx('f',0,y,0,2*t,hf,L-2*t,c,0);
+  for(let i=1;i<=nRib;i++){const z=-L/2+t+i*(L-2*t)/(nRib+1);bx('f',0,y,z,W-2*t,hf,t,'#e3c795',0);}}
+ if($('sDeck').checked){const pw=W/nx;for(let i=0;i<nx;i++)bx('d',-W/2+pw*(i+.5),hl+hf,0,pw-2,t,L,'#e8cf9f',.35);}
+ if($('sRim').checked&&rim>0){bx('r',0,dk,-L/2+t/2,W,rim,t,'#d2ad73',.7);bx('r',W/2-t/2,dk,t/2,t,rim,L-t,'#d2ad73',.7);bx('r',-W/2+t/2,dk,t/2,t,rim,L-t,'#d2ad73',.7);}
+ const mw=(intW-(matN-1)*3)/matN,ml=L-t-6,z0=t/2;
+ if($('sMat').checked)for(let i=0;i<matN;i++){const x=-intW/2+mw*(i+.5)+i*3;bx('m',x,dk,z0,mw,80,ml,'#6f7f8f',1);bx('m',x,dk+80,z0,mw,40,ml,'#a9b7c4',1.4);}
+ if($('sCush').checked){const cw=intW/cushN;for(let i=0;i<cushN;i++){const x=-intW/2+cw*(i+.5);bx('c',x,dk+mt,-L/2+t+75,cw-6,420,150,'#8d9aa6',2);}}
+ return B;}
+const cv=$('cv'),cx=cv.getContext('2d');
+function draw3d(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;cv.width=r.width*d;cv.height=r.height*d;cx.setTransform(d,0,0,d,0,0);
+ cx.fillStyle='#f7f5f1';cx.fillRect(0,0,r.width,r.height);const p=P(),B=boxes(p);
+ const ca=Math.cos(az),sa=Math.sin(az),ce=Math.cos(el),se=Math.sin(el),sc=Math.min(r.width,r.height)/3600*zoom;
+ const tr=(x,y,z)=>{let X=x*ca-z*sa,Z=x*sa+z*ca;y-=300;let Y=y*ce-Z*se,Z2=y*se+Z*ce;return[r.width/2+X*sc,r.height*0.58-Y*sc,Z2];};
+ const F=[];const L=[0.35,0.8,0.55];
+ for(const b of B){const hx=b.sx/2,hy=b.sy/2,hz=b.sz/2;
+  const V=[];for(const i of[-1,1])for(const j of[-1,1])for(const k of[-1,1])V.push([b.cx+i*hx,b.cy+j*hy,b.cz+k*hz]);
+  const fs=[[[1,3,7,5],[1,0,0]],[[0,4,6,2],[-1,0,0]],[[2,6,7,3],[0,1,0]],[[0,1,5,4],[0,-1,0]],[[4,5,7,6],[0,0,1]],[[0,2,3,1],[0,0,-1]]];
+  for(const[f,n]of fs){const nx=n[0]*ca-n[2]*sa,nz0=n[0]*sa+n[2]*ca,ny=n[1]*ce-nz0*se,nz=n[1]*se+nz0*ce;if(nz>0.0)continue;
+   const pts=f.map(i=>tr(...V[i]));const dep=pts.reduce((s,q)=>s+q[2],0)/4;
+   const sh=n[1]>0?1:(Math.abs(n[0])>0?0.75:0.6);F.push({pts,dep,c:b.c,sh});}}
+ F.sort((a,b)=>b.dep-a.dep);
+ for(const f of F){cx.beginPath();f.pts.forEach((q,i)=>i?cx.lineTo(q[0],q[1]):cx.moveTo(q[0],q[1]));cx.closePath();
+  const m=f.c.match(/\w\w/g).map(h=>parseInt(h,16)*f.sh|0);cx.fillStyle=`rgb(${m})`;cx.fill();cx.strokeStyle='rgba(0,0,0,.35)';cx.lineWidth=.7;cx.stroke();}
+ cx.fillStyle='#555';cx.font='13px sans-serif';cx.fillText(`${p.W} × ${p.L} × H ${Math.round(p.deckTop+p.mt+0)} мм (до верха матраса). Тяните мышью — вращение, колесо — масштаб`,12,20);}
+let drag=null;cv.onmousedown=e=>drag=[e.clientX,e.clientY];onmouseup=()=>drag=null;
+onmousemove=e=>{if(!drag)return;az+=(e.clientX-drag[0])*.01;el=Math.max(-.1,Math.min(1.5,el+(e.clientY-drag[1])*.01));drag=[e.clientX,e.clientY];if(tab==='3d')draw3d();};
+cv.onwheel=e=>{e.preventDefault();zoom=Math.max(.4,Math.min(3,zoom*(e.deltaY<0?1.1:.9)));draw3d();};
+cv.addEventListener('touchstart',e=>{const t=e.touches[0];drag=[t.clientX,t.clientY];},{passive:true});
+cv.addEventListener('touchmove',e=>{const t=e.touches[0];if(!drag)return;e.preventDefault();az+=(t.clientX-drag[0])*.01;el=Math.max(-.1,Math.min(1.5,el+(t.clientY-drag[1])*.01));drag=[t.clientX,t.clientY];draw3d();},{passive:false});
+cv.addEventListener('touchend',()=>drag=null);
+/* 2D */
+const R=(x,y,w,h,f,s,da)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f||'none'}" stroke="${s||'#222'}" stroke-width="1.2" ${da?'stroke-dasharray="6 4"':''}/>`;
+const T=(x,y,s,a,sz)=>`<text x="${x}" y="${y}" font-size="${sz||13}" text-anchor="${a||'middle'}" fill="#222" font-family="sans-serif">${s}</text>`;
+const LN=(a,b,c,d)=>`<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="#c0392b" stroke-width="1"/>`;
+function dimH(x1,x2,y,txt){return LN(x1,y,x2,y)+LN(x1,y-5,x1,y+5)+LN(x2,y-5,x2,y+5)+T((x1+x2)/2,y-5,txt);}
+function dimV(y1,y2,x,txt){return LN(x,y1,x,y2)+LN(x-5,y1,x+5,y1)+LN(x-5,y2,x+5,y2)+`<text transform="translate(${x-6},${(y1+y2)/2}) rotate(-90)" font-size="13" text-anchor="middle" font-family="sans-serif">${txt}</text>`;}
+function plan(p){const{W,L,t,center,nRib,legs,nx,rim,intW,matN,cushN}=p,s=Math.min(800/W,620/L),ox=90,oy=60;let o='';
+ const X=x=>ox+(x+W/2)*s,Z=z=>oy+(z+L/2)*s;
+ o+=R(X(-W/2),Z(-L/2),W*s,L*s,'#f3e7d0');
+ for(let i=1;i<nx;i++)o+=LN(X(-W/2+W/nx*i),Z(-L/2),X(-W/2+W/nx*i),Z(L/2)).replace('#c0392b','#888');
+ if(center)o+=R(X(-t),Z(-L/2+t),2*t*s,(L-2*t)*s,'#e3c795');
+ for(let i=1;i<=nRib;i++){const z=-L/2+t+i*(L-2*t)/(nRib+1);o+=R(X(-W/2+t),Z(z-t/2),(W-2*t)*s,t*s,'#e3c795');}
+ o+=R(X(-W/2),Z(-L/2),W*s,t*s,'#d9b880')+R(X(-W/2),Z(L/2-t),W*s,t*s,'#d9b880')+R(X(-W/2),Z(-L/2),t*s,L*s,'#d9b880')+R(X(W/2-t),Z(-L/2),t*s,L*s,'#d9b880');
+ legs.forEach(([lx,lz])=>{const x=lx*(W/2-90),z=lz*(L/2-70);o+=R(X(x-50),Z(z-18),100*s,36*s,'#c8a56e','#06c',1);});
+ o+=dimH(X(-W/2),X(W/2),oy-25,'W = '+W)+dimV(Z(-L/2),Z(L/2),ox-35,'L = '+L);
+ o+=T(ox,oy+L*s+30,'План (вид сверху, дека условно прозрачна). Синий пунктир — опоры под каркасом. Назад (стена) — вверху.','start');
+ o+=T(ox,oy+L*s+50,`Рёбра: ${nRib} шт., шаг ≈ ${Math.round((L-2*t)/(nRib+1))} мм. Дека: ${nx} панел.`+(nx>1?` по ${Math.round(W/nx)} мм, стык на продольной балке.`:''),'start');
+ return`<svg viewBox="0 0 ${W*s+180} ${L*s+110}" width="${W*s+180}">${o}</svg>`;}
+function front(p){const{W,t,hl,hf,rim,deckTop,mt,wheels,legs}=p,H=deckTop+mt+420,s=Math.min(800/W,520/H),ox=90,oy=50;let o='';
+ const X=x=>ox+(x+W/2)*s,Y=y=>oy+(H-y)*s;
+ o+=R(X(-W/2),Y(hl+hf),W*s,hf*s,'#d9b880')+R(X(-W/2),Y(deckTop),W*s,t*s,'#e8cf9f');
+ if(rim>0){o+=R(X(-W/2),Y(deckTop+rim),t*s,rim*s,'#d2ad73')+R(X(W/2-t),Y(deckTop+rim),t*s,rim*s,'#d2ad73');}
+ o+=R(X(-W/2+t+3),Y(deckTop+mt),(W-2*t-6)*s,mt*s,'#a9b7c4');
+ o+=R(X(-W/2+t+3),Y(deckTop+mt+420),(W-2*t-6)*s,420*s,'#8d9aa6',null,1);
+ legs.filter(l=>l[1]>0).forEach(([lx])=>{const x=lx*(W/2-90);o+=R(X(x-50),Y(hl),100*s,hl*s,wheels?'#ccc':'#c8a56e');});
+ o+=R(X(-W/2),Y(0),W*s,0);o+=LN(X(-W/2)-10,Y(0),X(W/2)+10,Y(0));
+ o+=dimH(X(-W/2),X(W/2),oy-15,'W = '+W)+dimV(Y(hl),Y(0),ox-35,'просвет '+hl)+dimV(Y(deckTop+mt),Y(0),ox-65,'сиденье '+(deckTop+mt));
+ o+=T(ox,oy+H*s+30,'Фасад (спереди, подушки спинки пунктиром)','start');return`<svg viewBox="0 0 ${W*s+180} ${H*s+90}" width="${W*s+180}">${o}</svg>`;}
+function sec(p){const{L,t,hl,hf,rim,deckTop,mt,wheels}=p,H=deckTop+mt+460,s=Math.min(800/L,520/H),ox=90,oy=50;let o='';
+ const Z=z=>ox+(z+L/2)*s,Y=y=>oy+(H-y)*s;
+ o+=R(Z(-L/2),Y(hl+hf),L*s,hf*s,'#d9b880')+R(Z(-L/2),Y(deckTop),L*s,t*s,'#e8cf9f');
+ if(rim>0)o+=R(Z(-L/2),Y(deckTop+rim),t*s,rim*s,'#d2ad73');
+ o+=R(Z(-L/2+t+3),Y(deckTop+80),(L-t-6)*s,80*s,'#6f7f8f')+R(Z(-L/2+t+3),Y(deckTop+mt),(L-t-6)*s,40*s,'#a9b7c4');
+ o+=R(Z(-L/2+t),Y(deckTop+mt+420),150*s,420*s,'#8d9aa6');
+ const lw=36;o+=R(Z(-L/2+70-lw/2),Y(hl),lw*s,hl*s,'#c8a56e')+R(Z(L/2-70-lw/2),Y(hl),lw*s,hl*s,'#c8a56e');
+ const rh=p.robot;o+=R(Z(-200),Y(rh),400*s,rh*s,'#ddd','#888',1)+T(Z(0),Y(rh/2)+4,'робот-пылесос '+rh+' мм');
+ o+=LN(Z(-L/2)-10,Y(0),Z(L/2)+10,Y(0));
+ o+=dimV(Y(hl),Y(0),ox-35,'просвет '+hl)+dimV(Y(deckTop+mt),Y(0),ox-65,'H сиденья '+(deckTop+mt))+dimH(Z(-L/2),Z(L/2),oy-15,'L = '+L);
+ o+=T(ox,oy+H*s+30,'Продольный разрез. Слои: ребро/царга 18 → дека 18 → ППУ HR 80 → ППУ ST 40; сверху подушка спинки','start');
+ return`<svg viewBox="0 0 ${L*s+180} ${H*s+90}" width="${L*s+180}">${o}</svg>`;}
+function cutView(p){const A=parts(p),r=nest(A,$('sheet').value),s=0.36;let h=`<div class="box">Листов ${p.t} мм ${r.SL}×${r.SW}: <b>${r.S.length}</b>. Отход ≈ <b>${(r.waste*100).toFixed(0)}%</b>. Учтены подрезка по 10 мм с каждой стороны и пропил 4 мм. Волокна шпона внешних слоёв — вдоль длинной стороны листа.`+(r.err.length?`<div class="bad">Не помещаются: ${r.err.map(e=>e.n).join(', ')}</div>`:'')+'</div>';
+ r.S.forEach((sh,i)=>{let o=R(0,0,r.SL*s,r.SW*s,'#f8efdc')+R(r.tr*s,r.tr*s,r.UL*s,r.UW*s,'none','#bbb',1);
+  sh.p.forEach(it=>{const c=it.a.g==='Каркас'?'#d9b880':it.a.g==='Дека'?'#e8cf9f':it.a.g==='Бортик'?'#d2ad73':'#c8a56e';
+   const x=(r.tr+it.x)*s,y=(r.tr+it.y)*s,w=it.l*s,hh=it.w*s;o+=R(x,y,w,hh,c);
+   o+=`<text x="${x+w/2}" y="${y+hh/2}" font-size="10" text-anchor="middle" font-family="sans-serif">${it.l}×${it.w}</text>`;
+   if(hh>26)o+=`<text x="${x+w/2}" y="${y+hh/2+12}" font-size="9" text-anchor="middle" fill="#555" font-family="sans-serif">${it.n.slice(0,26)}</text>`;});
+  h+=`<div style="margin:8px"><b>Лист ${i+1}</b><br><svg viewBox="0 0 ${r.SL*s} ${r.SW*s}" width="${r.SL*s}">${o}</svg></div>`;});
+ h+='<table><tr><th>Деталь</th><th>Длина</th><th>Ширина</th><th>Шт.</th><th>Толщ.</th><th>Узел</th></tr>'+A.map(a=>`<tr><td>${a.n}</td><td>${a.l}</td><td>${a.w}</td><td>${a.q}</td><td>${a.th}</td><td>${a.g}</td></tr>`).join('')+'</table>';return h;}
+function foamView(p){const F=foam(p);let v=0;let h='<table><tr><th>Позиция</th><th>Материал</th><th>Ш, мм</th><th>Д, мм</th><th>Толщ., мм</th><th>Шт.</th><th>Объём, м³</th></tr>';
+ F.forEach(f=>{v+=f.vol;h+=`<tr><td>${f.n}</td><td>${f.d}</td><td>${f.w.toFixed(0)}</td><td>${f.l}</td><td>${f.h}</td><td>${f.q}</td><td>${f.vol.toFixed(3)}</td></tr>`;});
+ h+=`<tr><th colspan="6">Итого</th><th>${v.toFixed(3)}</th></tr></table><div class="box"><b>Логика слоёв.</b> Жёсткая основа (HR ≈40 кг/м³) держит спину лёжа и не продавливается, тонкий мягкий слой (≈25 кг/м³) даёт комфорт сидя. Подушки спинки: ядро 30 кг/м³ + мягкий слой. Вырезать пенопоролон по размеру чехла с припуском ~10 мм (+1–2% на ширину/длину чехла). Листы ППУ обычно 2000×1000 мм: при L>2000 мм матрас делается из двух склеенных кусков со стыком на клей для ППУ, стык со смещением между слоями. Для сиденья 5–6 см мягкого слоя вместо 4 см — это ближе к мягкому дивану.</div>`;return h;}
+
+function foamSheets(p){const F=foam(p),s=0.32;let h='',tot=0,sv=0,cols=['#9fb3c4','#c9d6e0','#b7a7c9','#d8cfe3'];
+ F.forEach((f,fi)=>{const big=Math.max(f.l,f.w),small=Math.min(f.l,f.w);
+  const bc=big>2000?[2000,big-2000]:[big],sc=small>1000?[1000,small-1000]:[small],A=[];
+  for(const b of bc)for(const q of sc)A.push({n:f.n,l:Math.round(b),w:Math.round(q),q:f.q,g:'x'});
+  const r=nest(A,'2000x1000',0,0);tot+=r.S.length;const pieces=A.length>f.q||bc.length>1||sc.length>1;
+  h+=`<div style="margin:8px"><b>${f.n}, ${f.h} мм: листов 2000×1000 — ${r.S.length}</b>${pieces?' (есть склейка кусков)':''}`;
+  r.S.forEach(sh=>{let o=R(0,0,2000*s,1000*s,'#f8f8f8','#888');
+   sh.p.forEach(it=>{const x=it.x*s,y=it.y*s,w=it.l*s,hh=it.w*s;o+=R(x,y,w,hh,cols[fi]);
+    o+=`<text x="${x+w/2}" y="${y+hh/2+4}" font-size="10" text-anchor="middle" font-family="sans-serif">${it.l}×${it.w}</text>`;});
+   h+=`<br><svg viewBox="0 0 ${2000*s} ${1000*s}" width="${2000*s}">${o}</svg>`;});
+  h+='</div>';});
+ return`<div class="box"><b>Раскрой листов ППУ 2000×1000 мм без припуска на пропил:</b> всего <b>${tot}</b> листов (по слоям ниже). Куски, выходящие за лист, склеиваются клеем для ППУ, швы разных слоёв не совпадают.</div>`+h;}
+function spec(p){const{W,L,t,hl,hf,wheels,legs,deckTop,mt,rim,nx,center,nRib}=p;
+ return`<div class="box"><b>Конструкция (снизу вверх)</b><ol>
+<li>Опоры: ${wheels?`${legs.length} мебельных ролика(-ов) с тормозом (общая высота ролика ≈ ${hl-36} мм) на площадках из 2 склеенных слоёв фанеры 100×100`:`${legs.length} ножек из 2 склеенных слоёв фанеры ${t}×100×${hl} мм, крепление к царге: 2 конфирмата 7×50 + клей + уголок`}. Ножки утоплены от углов на 90×70 мм, пространство между ними свободно для робота.</li>
+<li>Каркас: прямоугольная рама из царг ${t}×${hf} мм, соединение «в шип/на конфирматы + ПВА D3». ${center?'Продольная двойная балка по центру (стык деки).':''} Поперечные рёбра ${nRib} шт. в пазы 9 мм (на полглубины) царг, шаг ≤ 450 мм.</li>
+<li>Дека: ${nx} панел(ь) фанеры ${t} мм, на саморезах 4×40 в рёбра каждые 150 мм. Вентиляционные отверстия Ø30 по сетке 150 мм (вентиляция матраса). Кромки — скругление R3.</li>
+<li>Бортик ${rim} мм (сзади и по бокам) на клею + 4 конфирмата, держит матрас и подушки спинки; спереди открыто.</li>
+<li>Матрас: ${p.matN} шт., высота ${mt} мм, зазор ~3 мм; чехол на молнии, снизу нескользящая сетка. Подушки спинки: ${p.cushN} шт. 420×150 мм, ставятся на матрас, свободно снимаются.</li></ol></div>
+<div class="box"><b>Размеры:</b> габарит ${W}×${L} мм; высота до деки ${deckTop} мм; сиденье ${deckTop+mt} мм; с подушками ≈ ${deckTop+mt+420} мм.<br><b>Сборка и отделка:</b> берёзовая фанера ФК/ФСФ сорт BB/BB (шлифованная), лак или масло-воск, торцы шпаклевать и шлифовать. Фурнитура: конфирматы 7×50, саморезы 4×40, ПВА D3 (столярный), уголки 40×40.<br><b>Порядок:</b> 1) раскрой, 2) шлифовка и пазы, 3) склейка ножек, 4) рама с рёбрами, 5) ножки, 6) панели деки, 7) бортик, 8) отделка, 9) матрас и подушки.<br><b>Нагрузка:</b> 2 человека ≈ 200 кг; при шаге рёбер 450 мм и фанере ${t} мм запас достаточный. При ширине >1400 добавляются 2 ножки по центру длинных сторон, при колёсах — 6 роликов.</div>`;}
+function doChecks(){const p=P(),c=[];
+ const okH=p.hl>=p.robot+15;c.push(`<div class="${okH?'ok':'bad'}">Просвет ${p.hl} мм ${okH?'≥':'<'} робот ${p.robot}+15 мм</div>`);
+ const gX=(W=>{const pos=p.legs.filter(l=>l[1]>0).map(l=>l[0]*(W/2-90)).sort((a,b)=>a-b);let g=1e9;for(let i=1;i<pos.length;i++)g=Math.min(g,pos[i]-pos[i-1]-100);return g;})(p.W);
+ const gd=Math.min(gX,p.L-140-36);c.push(`<div class="${gd>=350?'ok':'bad'}">Проход между ножками ≈ ${Math.round(gd)} мм (нужно ≥ 350)</div>`);
+ if(p.center)c.push('<div>Есть центральная балка: робот проезжает под ней (она выше на '+p.hl+' мм).</div>');
+ c.push(`<div>Высота сиденья ${p.deckTop+p.mt} мм</div>`);
+ if(p.L>2000)c.push('<div class="bad">L>2000: ППУ из двух кусков</div>');
+ $('checks').innerHTML=c.join('');
+ ['W','L','hl','rim','rh'].forEach(k=>{const m={W:'vW',L:'vL',hl:'vH',rim:'vRim',rh:'vR'};$(m[k]).textContent=$(k).value;});}
+function csv(){const p=P(),A=parts(p);const s='Деталь;Длина;Ширина;Шт;Толщина;Узел\n'+A.map(a=>[a.n,a.l,a.w,a.q,a.th,a.g].join(';')).join('\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+s],{type:'text/csv'}));a.download='cutlist.csv';a.click();}
+function render(){doChecks();const p=P();const doc=$('doc');
+ if(tab==='3d'){cv.style.display='block';doc.style.display='none';draw3d();return;}
+ cv.style.display='none';doc.style.display='block';
+ doc.innerHTML=tab==='plan'?plan(p):tab==='front'?front(p):tab==='sec'?sec(p):tab==='cut'?cutView(p):tab==='foam'?foamView(p)+foamSheets(p):spec(p);}
+$('tabs').innerHTML=TABS.map(t=>`<button data-t="${t[0]}">${t[1]}</button>`).join('');
+$('tabs').onclick=e=>{if(!e.target.dataset.t)return;tab=e.target.dataset.t;[...$('tabs').children].forEach(b=>b.classList.toggle('on',b.dataset.t===tab));render();};
+$('tabs').children[0].classList.add('on');
+document.querySelectorAll('#side input,#side select').forEach(i=>i.oninput=render);onresize=render;render();
+</script></body></html>
